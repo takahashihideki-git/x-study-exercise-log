@@ -1,0 +1,20 @@
+{
+  "name": "study-practice-log",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "勉強と練習の記録 — X連携つきスタンドアロンWebアプリ",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "npm --prefix client install && npm --prefix client run build",
+    "start": "node server/index.js",
+    "dev:client": "npm --prefix client run dev",
+    "dev:server": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.116.0",
+    "express": "^5.2.1"
+  }
+}
