@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: study-practice-log
+    runtime: node
+    plan: free
+    branch: main
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    # ルートは "ok" のみ返すヘルスチェック用エンドポイント
+    healthCheckPath: /
+    envVars:
+      # sync: false = 値はリポジトリに持たず、Blueprint 適用時にRenderが入力を求める
+      - key: X_BEARER_TOKEN
+        sync: false
+      - key: TARGET_USERNAME
+        sync: false
+      - key: SECRET_PATH
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # ビルド環境を固定する。省略するとRender側の既定バージョン任せになる
+      - key: NODE_VERSION
+        value: "22"
+      # TARGET_USER_ID は任意。必須入力になるのを避けるため Blueprint には含めない。
+      # username 解決のリクエストを節約したくなったら、Renderのダッシュボードで追加する。

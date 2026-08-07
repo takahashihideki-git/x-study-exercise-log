@@ -60,12 +60,19 @@ openssl rand -hex 12
 
 ### 4. Render
 
-新規 Web Service を作成し、このリポジトリを接続する。
+リポジトリ直下の `render.yaml` が Blueprint 定義になっている。
+Render で **New → Blueprint** を選び、このリポジトリを接続すると、
+サービス種別・ビルド／起動コマンド・Nodeバージョンが自動で読み込まれ、
+`sync: false` の環境変数だけ値の入力を求められる。
+
+手動で Web Service を作る場合は次を設定する（`render.yaml` と同じ内容）。
 
 | 項目 | 値 |
 |---|---|
+| Branch | `main` |
 | Build Command | `npm install && npm run build` |
 | Start Command | `npm start` |
+| Health Check Path | `/` |
 
 環境変数を5つ設定する。
 
@@ -78,6 +85,8 @@ openssl rand -hex 12
 | `ANTHROPIC_API_KEY` | ✓ | `/api/parse` 用 |
 
 `PORT` は Render が自動で渡すので設定不要。
+`TARGET_USER_ID` は任意のため Blueprint には含めていない。使う場合は
+デプロイ後に Render のダッシュボード（Environment タブ）で追加する。
 
 ### 5. スマホのホーム画面に追加
 
