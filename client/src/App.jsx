@@ -484,14 +484,14 @@ export default function App() {
   const [statMonth, setStatMonth] = useState(() => todayKey().slice(0, 7));
   const [scale, setScale] = useState("日");
 
-  const [pending, setPending] = useState(null);
+  /* 直近の取り込み結果（何を記録したかの報告。確認待ちの列ではない） */
+  const [report, setReport] = useState(null);
 
   /* X連携 */
   const [xSinceId, setXSinceId] = useState(() => BOOT.x?.sinceId || null);
   const [xStatus, setXStatus] = useState("");
   const [xBusy, setXBusy] = useState(false);
-  const [pendingNewestId, setPendingNewestId] = useState(null);
-  const [banner, setBanner] = useState(0); // 新着日数。0 ならバナー非表示
+  const [banner, setBanner] = useState(null); // {days, ai} / null なら非表示
 
   /* エクスポート／インポート */
   const [importPreview, setImportPreview] = useState(null);
@@ -539,8 +539,37 @@ export default function App() {
     }
   }, [days]);
 
-  /* Xから取得 → 日付ごとに集約して確認リストへ。
-     silent=true（ロード時の自動取得）では失敗を握りつぶし、バナーだけ出す。 */
+  /* setRecords の updater 内からは報告を取り出せないので、最新の records を ref で持つ。
+     初期値は BOOT 由来の records なのでマウント直後の自動取得でも正しい。 */
+  const recordsRef = useRef(records);
+  useEffect(() => { recordsRef.current = records; }, [records]);
+
+  /* 取得結果を記録へ反映する。空いている日・空いている項目にしか書かない
+     ——手入力や手修正した値を、後から来た取得値で上書きしないため。 */
+  const applyImport = useCallback((list) => {
+    const next = { ...recordsRef.current };
+    let days = 0, ai = 0;
+    const rows = list.map((p) => {
+      const cur = next[p.date];
+      const wrotePractice = p.practice != null && cur?.practice == null;
+      const wroteStudy = p.study != null && cur?.study == null;
+      if (wrotePractice || wroteStudy) {
+        next[p.date] = {
+          practice: wrotePractice ? p.practice : cur?.practice ?? null,
+          study: wroteStudy ? p.study : cur?.study ?? null,
+        };
+        days++;
+        if ((wrotePractice && p.ai?.practice) || (wroteStudy && p.ai?.study)) ai++;
+      }
+      return { ...p, wrotePractice, wroteStudy, applied: wrotePractice || wroteStudy };
+    });
+    recordsRef.current = next;
+    setRecords(next);
+    return { rows, days, ai };
+  }, []);
+
+  /* Xから取得 → 集約 → その場で記録に反映する。
+     silent=true（ロード時の自動取得）では、結果をバナーで知らせるだけにする。 */
   const runFetch = useCallback(async (sinceId, { silent } = {}) => {
     setXBusy(true);
     if (!silent) setXStatus("取得中…（サーバーが休止中の場合は1分ほどかかります）");
@@ -549,23 +578,26 @@ export default function App() {
       const posts = j.posts || [];
       if (posts.length === 0) {
         if (!silent) setXStatus("新しいポストはありませんでした");
-        /* 取り込むものが無い＝記録に触れないので、since_id はその場で進めてよい。
-           そうしないと条件に合わないポストを毎回読み直すことになる。 */
         if (j.newest_id) setXSinceId(j.newest_id);
         return;
       }
-      const list = await buildPendingList(posts);
-      setPending(list);
-      setPendingNewestId(j.newest_id || null);
-      setXStatus(`${posts.length}件のポストから${list.length}日分を読み取りました`);
-      if (silent) setBanner(list.length);
+      const { rows, days, ai } = applyImport(await buildPendingList(posts));
+      setReport(rows);
+      /* 反映が済んでから since_id を進める。途中で失敗した場合は据え置かれ、次回また取れる */
+      if (j.newest_id) setXSinceId(j.newest_id);
+      setXStatus(
+        days > 0
+          ? `${posts.length}件のポストから${days}日分を記録しました`
+          : `${posts.length}件のポストを読みましたが、すでに記録済みでした`
+      );
+      if (silent && days > 0) setBanner({ days, ai });
     } catch (e) {
       /* 失敗時は静かにあきらめる。エラーは取り込みシート内にだけ残す */
       setXStatus(`取得に失敗しました：${e.message}`);
     } finally {
       setXBusy(false);
     }
-  }, []);
+  }, [applyImport]);
 
   /* マウント時の差分取得。localStorage の表示は既に出ているので、これは純粋な裏処理 */
   const autoFetched = useRef(false);
@@ -583,22 +615,6 @@ export default function App() {
       }
       return { ...prev, [selected]: cur };
     });
-  };
-
-  const commitPending = () => {
-    setRecords((prev) => {
-      const next = { ...prev };
-      pending.forEach((p) => {
-        if (p.practice == null && p.study == null) return;
-        next[p.date] = {
-          practice: p.practice ?? next[p.date]?.practice ?? null,
-          study: p.study ?? next[p.date]?.study ?? null,
-        };
-      });
-      return next;
-    });
-    if (pendingNewestId) { setXSinceId(pendingNewestId); setPendingNewestId(null); }
-    setPending(null); setShowImport(false); setBanner(0);
   };
 
   /* ---------- export / import ---------- */
@@ -698,7 +714,7 @@ export default function App() {
           <h1 style={{ fontSize: 16, fontWeight: 800, margin: 0, letterSpacing: "0.04em" }}>
             勉強と練習の記録
           </h1>
-          <button onClick={() => { setBanner(0); setShowImport(true); }} aria-label="ポストを取り込む" style={{
+          <button onClick={() => { setBanner(null); setShowImport(true); }} aria-label="ポストを取り込む" style={{
             border: "none", background: "transparent", color: C.muted, cursor: "pointer",
             display: "flex", alignItems: "center", gap: 4, fontSize: 12, padding: 4,
           }}>
@@ -706,17 +722,18 @@ export default function App() {
           </button>
         </div>
 
-        {/* 新着バナー：勝手にデータへ書き込まず、確認リストへの入口だけを出す */}
-        {banner > 0 && (
+        {/* 取り込み報告バナー：記録は既に入っている。押さなくても支障はない */}
+        {banner && (
           <button
-            onClick={() => { setBanner(0); setShowImport(true); }}
+            onClick={() => { setBanner(null); setShowImport(true); }}
             style={{
               width: "100%", border: "none", borderBottom: `1px solid ${C.line}`,
               background: C.studySoft, color: C.study, cursor: "pointer",
               padding: "8px 16px", fontSize: 13, fontWeight: 700, textAlign: "left",
             }}
           >
-            新着{banner}日分あり — タップして確認
+            {banner.days}日分を記録しました
+            {banner.ai > 0 && `（うちAI判定${banner.ai}日）`} — タップして確認
           </button>
         )}
 
@@ -920,7 +937,7 @@ export default function App() {
 
       {/* ---- import sheet ---- */}
       {showImport && (
-        <Sheet title="Xのポストを取り込む" onClose={() => { setShowImport(false); setPending(null); }}>
+        <Sheet title="Xのポストを取り込む" onClose={() => setShowImport(false)}>
           {/* ① Xから自動取得（ロード時に自動で走るので、ここは手動リフレッシュ） */}
           <section style={card}>
             <h3 style={h3}>Xから自動取得</h3>
@@ -943,38 +960,39 @@ export default function App() {
             )}
           </section>
 
-          {/* ② 確認リスト */}
-          {pending && (
+          {/* ② 取り込み結果の報告。記録済みなのでボタンは無い */}
+          {report && (
             <section style={card}>
-              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>読み取り結果の確認</div>
-              {pending.map((p, i) => (
+              <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 8 }}>取り込んだ内容</div>
+              {report.map((p, i) => (
                 <div key={i} style={{
                   display: "flex", gap: 10, fontSize: 13, padding: "6px 0",
                   borderBottom: `1px dashed ${C.line}`, alignItems: "baseline",
+                  opacity: p.applied ? 1 : 0.45,
                 }}>
                   <span style={{ fontVariantNumeric: "tabular-nums", minWidth: 76, color: C.muted }}>
                     {fromKey(p.date).getMonth() + 1}/{fromKey(p.date).getDate()}（{WD[fromKey(p.date).getDay()]}）
                   </span>
                   <span style={{ color: C.practice, fontWeight: 700, minWidth: 78 }}>
                     練習 {p.practice ?? "—"}{p.practice != null && "分"}
-                    {p.ai?.practice && <AiBadge />}
+                    {p.wrotePractice && p.ai?.practice && <AiBadge />}
                   </span>
                   <span style={{ color: C.study, fontWeight: 700, minWidth: 78 }}>
                     勉強 {p.study ?? "—"}{p.study != null && "分"}
-                    {p.ai?.study && <AiBadge />}
+                    {p.wroteStudy && p.ai?.study && <AiBadge />}
                   </span>
-                  <span style={{ color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>{p.text}</span>
+                  <span style={{ color: C.muted, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: 1 }}>
+                    {p.applied ? p.text : "記録済み（そのまま）"}
+                  </span>
                 </div>
               ))}
-              {pending.some((p) => p.ai?.practice || p.ai?.study) && (
-                <div style={{ fontSize: 11, color: C.muted, marginTop: 8 }}>
-                  <AiBadge /> は表記から自動で読み取った値です。取り込む前に確認してください。
-                </div>
-              )}
-              <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-                <button onClick={commitPending} style={btn(C.ink)}>この内容で取り込む</button>
-                <button onClick={() => setPending(null)}
-                  style={{ ...btn(C.card), color: C.muted, border: `1px solid ${C.line}` }}>やり直す</button>
+              <div style={{ fontSize: 11, color: C.muted, marginTop: 10, lineHeight: 1.6 }}>
+                {report.some((p) => p.wrotePractice && p.ai?.practice || p.wroteStudy && p.ai?.study) ? (
+                  <><AiBadge /> は「1時間ちょっと」のような表記から自動で読み取った値です。
+                  怪しければ、その日をカレンダーで選んで直接直してください。</>
+                ) : (
+                  <>すでに値が入っている日は上書きしません。手で直した記録はそのまま残ります。</>
+                )}
               </div>
             </section>
           )}
